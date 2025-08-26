@@ -1,0 +1,32 @@
+# Stage 1: Builder
+FROM maven:3.9.9-eclipse-temurin-21 AS builder
+WORKDIR /app
+
+# Copy Maven configuration and source code
+COPY pom.xml .
+COPY src ./src
+
+# Build the application, skipping tests for faster builds (enable tests in CI if needed)
+RUN mvn clean package -DskipTests
+
+# Stage 2: Final image
+FROM eclipse-temurin:21-jre-alpine
+WORKDIR /app
+
+# Create a non-root user for security
+RUN addgroup -S appgroup && adduser -S appuser -G appgroup
+
+# Copy the built JAR from the builder stage
+COPY --from=builder /app/target/*.jar app.jar
+
+# Set ownership to non-root user
+RUN chown -R appuser:appgroup /app
+
+# Switch to non-root user
+USER appuser
+
+# Expose the default Spring Boot port
+EXPOSE 8080
+
+# Run the Spring Boot application
+ENTRYPOINT ["java", "-jar", "app.jar"]

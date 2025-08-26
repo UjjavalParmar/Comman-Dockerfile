@@ -1,0 +1,47 @@
+# === Build Stage ===
+FROM maven:3.9.3-eclipse-temurin-17-alpine@sha256:1cbc71cb8e2f594338f4b4cbca897b9f9ed6183e361489f1f7db770d57efe839 AS builder
+WORKDIR /build
+
+# Leverage Docker cache: first copy pom to pre-fetch dependencies
+COPY pom.xml .
+RUN mvn dependency:go-offline -B
+
+# Copy source and build
+COPY . .
+RUN mvn clean package -DskipTests
+
+# === Optional Layer Extraction Stage (for Spring Boot layered jars) ===
+FROM eclipse-temurin:17.0.6_10-jre-alpine@sha256:c26a727c4883eb73d32351be8bacb3e70f390c2c94f078dc493495ed93c60c2f AS layers
+WORKDIR /layers
+COPY --from=builder /build/target/*.jar app.jar
+RUN java -Djarmode=layertools -jar app.jar extract
+
+# === Runtime Stage ===
+FROM openjdk:17-jdk-slim AS runtime
+WORKDIR /app
+
+# Optional: Copy layers if used
+COPY --from=layers /layers/dependencies/ ./dependencies/
+COPY --from=layers /layers/spring-boot-loader/ ./spring-boot-loader/
+COPY --from=layers /layers/snapshot-dependencies/ ./snapshot-dependencies/
+COPY --from=layers /layers/application/ ./application/
+
+# If not using layers:
+# COPY --from=builder /build/target/myapp.jar app.jar
+
+# Create non-root user for security
+RUN addgroup --system appgroup && adduser --system --ingroup appgroup appuser
+
+# Set memory-optimized JVM options
+ENV JAVA_OPTS="-XX:+UseContainerSupport -XX:MaxRAMPercentage=80.0"
+
+USER appuser
+
+EXPOSE 8080
+
+# Health check via Spring Actuator
+HEALTHCHECK --interval=60s --timeout=3s --retries=3 \
+  CMD wget -qO- http://localhost:8080/actuator/health | grep UP || exit 1
+
+ENTRYPOINT ["sh", "-c", "java $JAVA_OPTS -cp dependencies:.*:.:application org.springframework.boot.loader.JarLauncher"]
+

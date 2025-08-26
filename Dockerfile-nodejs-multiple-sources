@@ -1,0 +1,42 @@
+# 1. Build Stage
+FROM node:20.9.0-bullseye-slim AS builder
+
+WORKDIR /usr/src/app
+
+# Copy lock and package files first for better caching
+COPY package.json package-lock.json ./
+
+# Install only production dependencies
+RUN npm ci --only=production
+
+# Copy source code
+COPY . .
+
+# Build step (if using transpilers or bundlers—uncomment if needed)
+# RUN npm run build
+
+# 2. Production Stage
+FROM node:20.9.0-bullseye-slim AS production
+
+WORKDIR /usr/src/app
+
+# Create non-root user
+RUN groupadd --gid 1000 appgroup \
+    && useradd --uid 1000 --gid appgroup --shell /bin/sh --create-home appuser
+
+# Copy required files from builder
+COPY --from=builder /usr/src/app /usr/src/app
+
+# Expose app port (adjust if different)
+EXPOSE 3000
+
+# Switch to non-root user
+USER appuser
+
+# Healthcheck (optional, adapt path)
+HEALTHCHECK --interval=30s --timeout=5s \
+  CMD curl --fail http://localhost:3000/health || exit 1
+
+# Production start
+CMD ["node", "server.js"]
+
